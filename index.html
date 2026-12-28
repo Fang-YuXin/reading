@@ -27,6 +27,13 @@
   }
   button:disabled { opacity:.6; }
   button:active { transform:translateY(4px); box-shadow:0 1px 0 #c95b5b; }
+  [hidden] { display:none !important; }
+  input { width:100%; margin-top:12px; padding:14px 18px; border:2px solid var(--sun); border-radius:18px; background:#fff; color:var(--cocoa); font-family:inherit; font-size:1rem; }
+  h2 { font-size:1.25rem; margin-top:32px; }
+  ul { list-style:none; padding:0; text-align:left; }
+  li { background:#fff; border-radius:20px; border-left:8px solid var(--peach); padding:14px 18px; margin-top:12px; overflow-wrap:anywhere; }
+  li small { display:block; margin-top:4px; opacity:.8; }
+  body.in svg { width:140px; margin-top:12px; }
   #msg { min-height:3.6em; margin-top:18px; }
 </style>
 </head>
@@ -49,6 +56,17 @@
     <ellipse cx="194" cy="150" rx="14" ry="11" fill="#FF9F6B"/>
   </svg>
 
+  <section id="shelf" hidden>
+    <form id="add">
+      <input id="title" placeholder="書名" aria-label="書名" maxlength="200" required>
+      <input id="author" placeholder="作者（可不填）" aria-label="作者" maxlength="100">
+      <button type="submit" id="save">放進書櫃</button>
+    </form>
+    <p id="note" aria-live="polite"></p>
+    <h2>我的書櫃</h2>
+    <ul id="books"></ul>
+  </section>
+
   <button type="button" id="btn" disabled>準備中…</button>
   <p id="msg" aria-live="polite"></p>
 </main>
@@ -68,9 +86,60 @@
     );
     var failed = /error_description=([^&]+)/.exec(location.hash + '&' + location.search);
 
+    var $ = function (id) { return document.getElementById(id); };
+    var names = { reading:'閱讀中', finished:'已讀完', paused:'暫停閱讀', dropped:'不再閱讀' };
+
+    function load() {
+      db.from('books').select('title, author, reading_sessions(status, round_no)')
+        .order('created_at', { ascending:false })
+        .then(function (res) {
+          if (res.error) { $('note').textContent = '讀取失敗：' + res.error.message; return; }
+          $('books').textContent = '';
+          if (!res.data.length) {
+            var empty = document.createElement('li');
+            empty.textContent = '書櫃還是空的，先放一本進來吧。';
+            $('books').appendChild(empty);
+          }
+          res.data.forEach(function (book) {
+            var li = document.createElement('li');
+            var name = document.createElement('strong');
+            var info = document.createElement('small');
+            var last = book.reading_sessions.sort(function (x, y) { return y.round_no - x.round_no; })[0];
+            name.textContent = book.title;
+            info.textContent = [book.author, last && names[last.status]].filter(Boolean).join('｜');
+            li.append(name, info);
+            $('books').appendChild(li);
+          });
+        });
+    }
+
+    $('add').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var title = $('title').value.trim();
+      if (!title) return;
+      $('save').disabled = true;
+      $('note').textContent = '儲存中…';
+      db.from('books').insert({ title:title, author:$('author').value.trim() || null })
+        .select('id').single()
+        .then(function (res) {
+          if (res.error) return res;
+          return db.from('reading_sessions').insert({ book_id:res.data.id });
+        })
+        .then(function (res) {
+          $('save').disabled = false;
+          if (res.error) { $('note').textContent = '儲存失敗：' + res.error.message; }
+          else { $('add').reset(); $('note').textContent = '放進書櫃了！'; }
+          load();
+        });
+    });
+
     db.auth.onAuthStateChange(function (event, session) {
       user = session ? session.user : null;
       btn.disabled = false;
+      $('shelf').hidden = !user;
+      document.body.classList.toggle('in', !!user);
+      if (user) setTimeout(load, 0);
+      else $('books').textContent = '';
       btn.textContent = user ? '登出' : '用 Google 帳號登入';
       msg.textContent = user ? '歡迎回來！目前登入：' + user.email
         : failed ? '登入沒有成功：' + decodeURIComponent(failed[1].replace(/\+/g, ' '))
