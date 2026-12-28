@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="貓掌書房">
+<meta name="theme-color" content="#FFF4E4">
+<title>貓掌書房</title>
+<style>
+  :root { --cream:#FFF4E4; --peach:#FF9F6B; --coral:#F47C7C; --sun:#FFD166; --cocoa:#5B3A29; }
+  * { box-sizing:border-box; margin:0; }
+  body {
+    min-height:100vh; background:var(--cream); color:var(--cocoa);
+    font-family:ui-rounded,"SF Pro Rounded","PingFang TC","Microsoft JhengHei",sans-serif;
+    padding:calc(28px + env(safe-area-inset-top)) 22px calc(28px + env(safe-area-inset-bottom));
+    display:flex; justify-content:center;
+  }
+  main { width:100%; max-width:420px; text-align:center; }
+  h1 { font-size:2.1rem; letter-spacing:.08em; }
+  p { line-height:1.8; margin-top:8px; }
+  svg { width:min(100%,300px); height:auto; margin:24px auto 8px; display:block; }
+  button {
+    width:100%; margin-top:24px; padding:16px; border:0; border-radius:999px;
+    background:var(--coral); color:#3d2115; font:700 1.1rem inherit; font-family:inherit;
+    box-shadow:0 5px 0 #c95b5b; cursor:pointer;
+  }
+  button:active { transform:translateY(4px); box-shadow:0 1px 0 #c95b5b; }
+  #msg { min-height:3.6em; margin-top:18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>貓掌書房</h1>
+  <p>把讀到的、想到的，慢慢收起來。</p>
+
+  <svg viewBox="0 0 240 200" role="img" aria-label="一隻正在看書的小貓">
+    <circle cx="120" cy="100" r="92" fill="#FFD166" opacity=".45"/>
+    <path d="M68 78 L72 30 L106 55 Z M172 78 L168 30 L134 55 Z" fill="#FF9F6B"/>
+    <ellipse cx="120" cy="90" rx="58" ry="48" fill="#FF9F6B"/>
+    <path d="M94 86 q9 -10 18 0 M128 86 q9 -10 18 0" fill="none" stroke="#5B3A29" stroke-width="4" stroke-linecap="round"/>
+    <path d="M113 102 q7 8 14 0" fill="none" stroke="#5B3A29" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="84" cy="103" r="8" fill="#F47C7C" opacity=".7"/>
+    <circle cx="156" cy="103" r="8" fill="#F47C7C" opacity=".7"/>
+    <path d="M40 126 Q82 112 120 134 Q158 112 200 126 L200 176 Q158 162 120 184 Q82 162 40 176 Z" fill="#fff" stroke="#5B3A29" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M120 134 V184" stroke="#5B3A29" stroke-width="3"/>
+    <ellipse cx="46" cy="150" rx="14" ry="11" fill="#FF9F6B"/>
+    <ellipse cx="194" cy="150" rx="14" ry="11" fill="#FF9F6B"/>
+  </svg>
+
+  <button type="button" id="btn">摸摸小貓掌</button>
+  <p id="msg" aria-live="polite"></p>
+</main>
+<script>
+  document.getElementById('btn').addEventListener('click', function () {
+    document.getElementById('msg').textContent = '成功了！你的手機可以正常使用這個網頁。';
+  });
+</script>
+</body>
+</html>
