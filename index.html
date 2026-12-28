@@ -25,6 +25,7 @@
     background:var(--coral); color:#3d2115; font:700 1.1rem inherit; font-family:inherit;
     box-shadow:0 5px 0 #c95b5b; cursor:pointer;
   }
+  button:disabled { opacity:.6; }
   button:active { transform:translateY(4px); box-shadow:0 1px 0 #c95b5b; }
   #msg { min-height:3.6em; margin-top:18px; }
 </style>
@@ -48,13 +49,52 @@
     <ellipse cx="194" cy="150" rx="14" ry="11" fill="#FF9F6B"/>
   </svg>
 
-  <button type="button" id="btn">摸摸小貓掌</button>
+  <button type="button" id="btn" disabled>準備中…</button>
   <p id="msg" aria-live="polite"></p>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js"></script>
 <script>
-  document.getElementById('btn').addEventListener('click', function () {
-    document.getElementById('msg').textContent = '成功了！你的手機可以正常使用這個網頁。';
-  });
+  var btn = document.getElementById('btn');
+  var msg = document.getElementById('msg');
+  var user = null;
+
+  if (!window.supabase) {
+    msg.textContent = '載入失敗，請確認網路後重新整理。';
+  } else {
+    // 這兩個是可以公開的值
+    var db = window.supabase.createClient(
+      'https://njtutbszuuyadgidkkty.supabase.co',
+      'sb_publishable__s4PrL8Fnuo6bhJxXzeaiQ__y9opFbN'
+    );
+    var failed = /error_description=([^&]+)/.exec(location.hash + '&' + location.search);
+
+    db.auth.onAuthStateChange(function (event, session) {
+      user = session ? session.user : null;
+      btn.disabled = false;
+      btn.textContent = user ? '登出' : '用 Google 帳號登入';
+      msg.textContent = user ? '歡迎回來！目前登入：' + user.email
+        : failed ? '登入沒有成功：' + decodeURIComponent(failed[1].replace(/\+/g, ' '))
+        : '登入後開始收藏你的閱讀。';
+    });
+
+    btn.addEventListener('click', function () {
+      btn.disabled = true;
+      var job = user
+        ? db.auth.signOut()
+        : db.auth.signInWithOAuth({
+            provider: 'google',
+            options: { redirectTo: location.origin + location.pathname }
+          });
+      job.then(function (res) {
+        if (res.error) {
+          msg.textContent = '沒有成功：' + res.error.message;
+          btn.disabled = false;
+        }
+      });
+    });
+
+    window.addEventListener('pageshow', function (e) { if (e.persisted) btn.disabled = false; });
+  }
 </script>
 </body>
 </html>
