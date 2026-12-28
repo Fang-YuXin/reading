@@ -34,6 +34,11 @@
   li { background:#fff; border-radius:20px; border-left:8px solid var(--peach); padding:14px 18px; margin-top:12px; overflow-wrap:anywhere; }
   li small { display:block; margin-top:4px; opacity:.8; }
   body.in svg { width:140px; margin-top:12px; }
+  textarea { width:100%; margin-top:12px; padding:14px 18px; border:2px solid var(--sun); border-radius:18px; background:#fff; color:var(--cocoa); font-family:inherit; font-size:1rem; line-height:1.7; }
+  li button { margin:0; padding:0; background:none; box-shadow:none; color:inherit; font-weight:400; font-size:1rem; text-align:left; border-radius:0; }
+  li button:active { transform:none; box-shadow:none; }
+  button.back { width:auto; padding:10px 20px; background:var(--sun); box-shadow:none; }
+  .text { white-space:pre-wrap; margin-top:6px; }
   #msg { min-height:3.6em; margin-top:18px; }
 </style>
 </head>
@@ -67,6 +72,21 @@
     <ul id="books"></ul>
   </section>
 
+  <section id="bookview" hidden>
+    <button type="button" class="back" id="back">回書櫃</button>
+    <h2 id="booktitle"></h2>
+    <form id="rec">
+      <input type="date" id="date" aria-label="閱讀日期" required>
+      <textarea id="body" rows="5" placeholder="今天讀到、想到什麼？" aria-label="心得" required></textarea>
+      <textarea id="excerpt" rows="3" placeholder="書中段落（可不填）" aria-label="書中段落"></textarea>
+      <input type="number" id="from" min="1" max="99999" placeholder="起始頁（可不填）" aria-label="起始頁">
+      <input type="number" id="to" min="1" max="99999" placeholder="結束頁（可不填）" aria-label="結束頁">
+      <button type="submit" id="saverec">收藏這則紀錄</button>
+    </form>
+    <p id="recnote" aria-live="polite"></p>
+    <ul id="records"></ul>
+  </section>
+
   <button type="button" id="btn" disabled>準備中…</button>
   <p id="msg" aria-live="polite"></p>
 </main>
@@ -90,7 +110,7 @@
     var names = { reading:'閱讀中', finished:'已讀完', paused:'暫停閱讀', dropped:'不再閱讀' };
 
     function load() {
-      db.from('books').select('title, author, reading_sessions(status, round_no)')
+      db.from('books').select('id, title, author, reading_sessions(id, status, round_no)')
         .order('created_at', { ascending:false })
         .then(function (res) {
           if (res.error) { $('note').textContent = '讀取失敗：' + res.error.message; return; }
@@ -107,7 +127,11 @@
             var last = book.reading_sessions.sort(function (x, y) { return y.round_no - x.round_no; })[0];
             name.textContent = book.title;
             info.textContent = [book.author, last && names[last.status]].filter(Boolean).join('｜');
-            li.append(name, info);
+            var open = document.createElement('button');
+            open.type = 'button';
+            open.append(name, info);
+            open.addEventListener('click', function () { openBook(book, last); });
+            li.append(open);
             $('books').appendChild(li);
           });
         });
@@ -133,13 +157,111 @@
         });
     });
 
+    var current = null;
+    var draftFields = ['date', 'body', 'excerpt', 'from', 'to'];
+    function draftKey() { return 'draft-' + current.id; }
+    function item(list, text, cls, parent) {
+      var el = document.createElement(cls || 'div');
+      el.textContent = text;
+      (parent || list).appendChild(el);
+      return el;
+    }
+
+    function openBook(book, session) {
+      current = { id:book.id, session:session && session.id };
+      $('rec').reset();
+      $('date').value = new Date().toLocaleDateString('sv-SE');
+      try {
+        var d = JSON.parse(localStorage.getItem(draftKey())) || {};
+        draftFields.forEach(function (k) { if (d[k]) $(k).value = d[k]; });
+      } catch (e) {}
+      $('booktitle').textContent = book.title;
+      $('recnote').textContent = '';
+      $('records').textContent = '';
+      $('shelf').hidden = true;
+      $('bookview').hidden = false;
+      scrollTo(0, 0);
+      loadRecords();
+    }
+
+    function loadRecords() {
+      var id = current.id;
+      db.from('reading_records')
+        .select('record_date, body, excerpt, page_start, page_end, reading_sessions!inner(book_id)')
+        .eq('reading_sessions.book_id', id)
+        .order('record_date', { ascending:false })
+        .order('created_at', { ascending:false })
+        .then(function (res) {
+          if (!current || current.id !== id) return;
+          if (res.error) { $('recnote').textContent = '讀取失敗：' + res.error.message; return; }
+          var list = $('records');
+          list.textContent = '';
+          res.data.forEach(function (r) {
+            var li = item(list, '', 'li');
+            var pages = [r.page_start, r.page_end].filter(Boolean).join('–');
+            item(list, r.record_date + (pages ? '｜第 ' + pages + ' 頁' : ''), 'strong', li);
+            if (r.excerpt) item(list, '「' + r.excerpt + '」', 'small', li).className = 'text';
+            item(list, r.body, 'div', li).className = 'text';
+          });
+        });
+    }
+
+    $('rec').addEventListener('input', function () {
+      var d = {};
+      draftFields.forEach(function (k) { d[k] = $(k).value; });
+      try { localStorage.setItem(draftKey(), JSON.stringify(d)); } catch (e) {}
+    });
+
+    $('rec').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var book = current;
+      var key = draftKey();
+      var body = $('body').value.trim();
+      if (!body) return;
+      var row = {
+        record_date:$('date').value,
+        body:body,
+        excerpt:$('excerpt').value.trim() || null,
+        page_start:Number($('from').value) || null,
+        page_end:Number($('to').value) || null
+      };
+      $('saverec').disabled = true;
+      $('recnote').textContent = '儲存中…';
+      var ready = book.session
+        ? Promise.resolve({ data:{ id:book.session } })
+        : db.from('reading_sessions').insert({ book_id:book.id }).select('id').single();
+      ready.then(function (res) {
+        if (res.error) return res;
+        book.session = row.session_id = res.data.id;
+        return db.from('reading_records').insert(row);
+      }).then(function (res) {
+        $('saverec').disabled = false;
+        if (res.error) { $('recnote').textContent = '儲存失敗：' + res.error.message; return; }
+        try { localStorage.removeItem(key); } catch (e) {}
+        if (current !== book) return;
+        $('rec').reset();
+        $('date').value = new Date().toLocaleDateString('sv-SE');
+        $('recnote').textContent = '收藏好了！';
+        loadRecords();
+      });
+    });
+
+    $('back').addEventListener('click', function () {
+      current = null;
+      $('bookview').hidden = true;
+      $('shelf').hidden = false;
+      load();
+    });
+
     db.auth.onAuthStateChange(function (event, session) {
       user = session ? session.user : null;
       btn.disabled = false;
-      $('shelf').hidden = !user;
+      if (!user) current = null;
+      $('shelf').hidden = !user || !!current;
+      $('bookview').hidden = !current;
       document.body.classList.toggle('in', !!user);
       if (user) setTimeout(load, 0);
-      else $('books').textContent = '';
+      else { $('books').textContent = ''; $('records').textContent = ''; }
       btn.textContent = user ? '登出' : '用 Google 帳號登入';
       msg.textContent = user ? '歡迎回來！目前登入：' + user.email
         : failed ? '登入沒有成功：' + decodeURIComponent(failed[1].replace(/\+/g, ' '))
