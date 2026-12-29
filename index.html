@@ -39,6 +39,19 @@
   li button:active { transform:none; box-shadow:none; }
   button.back { width:auto; padding:10px 20px; background:var(--sun); box-shadow:none; }
   .text { white-space:pre-wrap; margin-top:6px; }
+  li button.add { margin-top:10px; padding:8px 16px; border-radius:999px; background:var(--sun); font-size:.95rem; font-weight:700; }
+  .thought { margin-top:10px; padding:10px 14px; border-radius:14px; background:var(--cream); }
+  li form button { margin-top:10px; padding:10px 20px; border-radius:999px; background:var(--coral); font-weight:700; text-align:center; }
+  nav, .row { display:flex; gap:10px; margin-top:18px; }
+  nav button, .row button, #export { margin:0; padding:11px; background:var(--sun); box-shadow:none; font-size:1rem; }
+  nav button[aria-pressed="true"] { background:var(--peach); }
+  .row { align-items:center; } .row strong { flex:2; }
+  select { width:100%; margin-top:8px; padding:12px; border-radius:16px; border:2px solid var(--sun); background:#fff; color:var(--cocoa); font:inherit; }
+  #grid { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; margin-top:12px; }
+  #grid button { margin:0; padding:6px 0; height:52px; background:#fff; box-shadow:none; border-radius:12px; font-weight:400; font-size:.9rem; line-height:1.3; }
+  #grid button.pick { outline:3px solid var(--coral); }
+  #export { margin-top:32px; }
+  body.in #btn { background:none; box-shadow:none; font-size:.95rem; font-weight:400; text-decoration:underline; }
   #msg { min-height:3.6em; margin-top:18px; }
 </style>
 </head>
@@ -61,6 +74,18 @@
     <ellipse cx="194" cy="150" rx="14" ry="11" fill="#FF9F6B"/>
   </svg>
 
+  <nav id="nav" hidden aria-label="切換畫面">
+    <button type="button" id="tabshelf">書櫃</button>
+    <button type="button" id="tabcal">日曆</button>
+  </nav>
+
+  <section id="cal" hidden>
+    <div class="row"><button type="button" id="prev">上個月</button><strong id="month"></strong><button type="button" id="next">下個月</button></div>
+    <div id="grid"></div>
+    <p>🐾 閱讀紀錄　💭 只有後來的想法</p>
+    <ul id="day"></ul>
+  </section>
+
   <section id="shelf" hidden>
     <form id="add">
       <input id="title" placeholder="書名" aria-label="書名" maxlength="200" required>
@@ -70,11 +95,20 @@
     <p id="note" aria-live="polite"></p>
     <h2>我的書櫃</h2>
     <ul id="books"></ul>
+    <h2 id="donehead" hidden>已讀完的收藏</h2>
+    <ul id="done"></ul>
+    <button type="button" id="export">下載全部紀錄（備份）</button>
+    <p id="exportnote" aria-live="polite"></p>
   </section>
 
   <section id="bookview" hidden>
     <button type="button" class="back" id="back">回書櫃</button>
     <h2 id="booktitle"></h2>
+    <select id="status" aria-label="閱讀狀態">
+      <option value="reading">閱讀中</option><option value="finished">已讀完</option>
+      <option value="paused">暫停閱讀</option><option value="dropped">不再閱讀</option>
+    </select>
+    <button type="button" class="back" id="again" hidden>再讀一次（新的一輪）</button>
     <form id="rec">
       <input type="date" id="date" aria-label="閱讀日期" required>
       <textarea id="body" rows="5" placeholder="今天讀到、想到什麼？" aria-label="心得" required></textarea>
@@ -115,6 +149,8 @@
         .then(function (res) {
           if (res.error) { $('note').textContent = '讀取失敗：' + res.error.message; return; }
           $('books').textContent = '';
+          $('done').textContent = '';
+          $('donehead').hidden = true;
           if (!res.data.length) {
             var empty = document.createElement('li');
             empty.textContent = '書櫃還是空的，先放一本進來吧。';
@@ -132,7 +168,9 @@
             open.append(name, info);
             open.addEventListener('click', function () { openBook(book, last); });
             li.append(open);
-            $('books').appendChild(li);
+            var done = last && last.status === 'finished';
+            if (done) $('donehead').hidden = false;
+            $(done ? 'done' : 'books').appendChild(li);
           });
         });
     }
@@ -168,7 +206,8 @@
     }
 
     function openBook(book, session) {
-      current = { id:book.id, session:session && session.id };
+      current = { id:book.id, session:session && session.id, round:session ? session.round_no : 0 };
+      setStatus(session ? session.status : 'reading');
       $('rec').reset();
       $('date').value = new Date().toLocaleDateString('sv-SE');
       try {
@@ -178,8 +217,7 @@
       $('booktitle').textContent = book.title;
       $('recnote').textContent = '';
       $('records').textContent = '';
-      $('shelf').hidden = true;
-      $('bookview').hidden = false;
+      show('book');
       scrollTo(0, 0);
       loadRecords();
     }
@@ -187,7 +225,7 @@
     function loadRecords() {
       var id = current.id;
       db.from('reading_records')
-        .select('record_date, body, excerpt, page_start, page_end, reading_sessions!inner(book_id)')
+        .select('id, record_date, body, excerpt, page_start, page_end, reading_sessions!inner(book_id), thoughts(thought_date, body, created_at)')
         .eq('reading_sessions.book_id', id)
         .order('record_date', { ascending:false })
         .order('created_at', { ascending:false })
@@ -202,8 +240,64 @@
             item(list, r.record_date + (pages ? '｜第 ' + pages + ' 頁' : ''), 'strong', li);
             if (r.excerpt) item(list, '「' + r.excerpt + '」', 'small', li).className = 'text';
             item(list, r.body, 'div', li).className = 'text';
+            r.thoughts.sort(function (x, y) { return x.created_at.localeCompare(y.created_at); })
+              .forEach(function (t) {
+                item(list, t.thought_date + ' 後來想到\n' + t.body, 'div', li).className = 'text thought';
+              });
+            addThoughtBox(li, id, r.id);
           });
         });
+    }
+
+    function addThoughtBox(li, bookId, recordId) {
+      var key = 'thought-' + recordId;
+      var draft = '';
+      try { draft = localStorage.getItem(key) || ''; } catch (e) {}
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'add';
+      toggle.textContent = '補一個想法';
+      var form = document.createElement('form');
+      var area = document.createElement('textarea');
+      area.rows = 3;
+      area.required = true;
+      area.placeholder = '後來又想到什麼？';
+      area.setAttribute('aria-label', '延伸思考');
+      area.value = draft;
+      var save = document.createElement('button');
+      save.textContent = '存下想法';
+      var note = document.createElement('small');
+      form.append(area, save, note);
+      form.hidden = !draft;
+      li.append(toggle, form);
+      toggle.addEventListener('click', function () {
+        form.hidden = !form.hidden;
+        if (!form.hidden) area.focus();
+      });
+      area.addEventListener('input', function () {
+        try { localStorage.setItem(key, area.value); } catch (e) {}
+      });
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var body = area.value.trim();
+        if (!body) return;
+        save.disabled = true;
+        note.textContent = '儲存中…';
+        db.from('thoughts').insert({
+          book_id:bookId,
+          record_id:recordId,
+          thought_date:new Date().toLocaleDateString('sv-SE'),
+          body:body
+        }).then(function (res) {
+          if (res.error) {
+            save.disabled = false;
+            note.textContent = '儲存失敗：' + res.error.message;
+            return;
+          }
+          try { localStorage.removeItem(key); } catch (e) {}
+          if (current && current.id === bookId) loadRecords();
+        });
+      });
     }
 
     $('rec').addEventListener('input', function () {
@@ -248,20 +342,154 @@
 
     $('back').addEventListener('click', function () {
       current = null;
-      $('bookview').hidden = true;
-      $('shelf').hidden = false;
-      load();
+      show(tab);
+    });
+
+    var tab = 'shelf';
+    var month = new Date();
+    month.setDate(1);
+
+    function show(v) {
+      $('shelf').hidden = v !== 'shelf';
+      $('cal').hidden = v !== 'cal';
+      $('bookview').hidden = v !== 'book';
+      $('nav').hidden = !v || v === 'book';
+      $('tabshelf').setAttribute('aria-pressed', v === 'shelf');
+      $('tabcal').setAttribute('aria-pressed', v === 'cal');
+      if (v === 'shelf') load();
+      if (v === 'cal') loadMonth();
+    }
+    ['shelf', 'cal'].forEach(function (v) {
+      $('tab' + v).addEventListener('click', function () { tab = v; show(v); });
+    });
+    [['prev', -1], ['next', 1]].forEach(function (p) {
+      $(p[0]).addEventListener('click', function () { month.setMonth(month.getMonth() + p[1]); loadMonth(); });
+    });
+
+    function loadMonth() {
+      var y = month.getFullYear(), m = month.getMonth();
+      var from = month.toLocaleDateString('sv-SE');
+      var to = new Date(y, m + 1, 0).toLocaleDateString('sv-SE');
+      $('month').textContent = y + ' 年 ' + (m + 1) + ' 月';
+      $('grid').textContent = '';
+      $('day').textContent = '';
+      Promise.all([
+        db.from('reading_records').select('record_date, body, reading_sessions(books(id, title, reading_sessions(id, status, round_no)))').gte('record_date', from).lte('record_date', to),
+        db.from('thoughts').select('thought_date, body, books(id, title, reading_sessions(id, status, round_no))').gte('thought_date', from).lte('thought_date', to)
+      ]).then(function (res) {
+        if (month.toLocaleDateString('sv-SE') !== from) return;
+        $('grid').textContent = '';
+        $('day').textContent = '';
+        var error = res[0].error || res[1].error;
+        if (error) { item($('day'), '讀取失敗：' + error.message, 'li'); return; }
+        var days = {};
+        function add(date, entry) { (days[date] = days[date] || []).push(entry); }
+        res[0].data.forEach(function (r) { add(r.record_date, { book:r.reading_sessions.books, body:r.body, record:true }); });
+        res[1].data.forEach(function (t) { add(t.thought_date, { book:t.books, body:t.body }); });
+        '日一二三四五六'.split('').forEach(function (w) { item($('grid'), w, 'span'); });
+        for (var i = 0; i < month.getDay(); i++) item($('grid'), '', 'span');
+        var last = new Date(y, m + 1, 0).getDate();
+        for (var d = 1; d <= last; d++) dayButton(new Date(y, m, d).toLocaleDateString('sv-SE'), d, days);
+      });
+    }
+
+    function dayButton(date, d, days) {
+      var list = days[date];
+      var b = item($('grid'), d + (list ? '\n' + (list.some(function (e) { return e.record; }) ? '🐾' : '💭') : ''), 'button');
+      b.type = 'button';
+      b.style.whiteSpace = 'pre';
+      b.addEventListener('click', function () {
+        $('grid').querySelectorAll('button').forEach(function (x) { x.classList.remove('pick'); });
+        b.classList.add('pick');
+        $('day').textContent = '';
+        if (!list) { item($('day'), date + ' 沒有紀錄。', 'li'); return; }
+        list.forEach(function (e) {
+          var li = item($('day'), '', 'li');
+          var open = item(li, '《' + e.book.title + '》' + (e.record ? '' : '　後來想到'), 'button', li);
+          open.type = 'button';
+          open.style.fontWeight = '700';
+          open.addEventListener('click', function () {
+            var latest = e.book.reading_sessions.sort(function (x, z) { return z.round_no - x.round_no; })[0];
+            openBook(e.book, latest);
+          });
+          item(li, e.body, 'div', li).className = 'text';
+        });
+      });
+    }
+
+    function setStatus(v) {
+      $('status').value = v;
+      $('status').dataset.saved = v;
+      $('again').hidden = v !== 'finished';
+    }
+    $('status').addEventListener('change', function () {
+      var book = current, v = $('status').value;
+      var row = { status:v, finished_on:v === 'finished' ? new Date().toLocaleDateString('sv-SE') : null };
+      var q = book.session
+        ? db.from('reading_sessions').update(row).eq('id', book.session)
+        : db.from('reading_sessions').insert(Object.assign({ book_id:book.id }, row));
+      $('status').disabled = true;
+      q.select('id, round_no').single().then(function (res) {
+        $('status').disabled = false;
+        if (current !== book) return;
+        if (res.error) { setStatus($('status').dataset.saved); $('recnote').textContent = '狀態沒有存成功：' + res.error.message; return; }
+        book.session = res.data.id;
+        book.round = res.data.round_no;
+        setStatus(v);
+        $('recnote').textContent = '狀態已更新。';
+      });
+    });
+    $('again').addEventListener('click', function () {
+      var book = current;
+      $('again').disabled = true;
+      db.from('reading_sessions').insert({ book_id:book.id, round_no:book.round + 1 }).select('id, round_no').single()
+        .then(function (res) {
+          $('again').disabled = false;
+          if (current !== book) return;
+          if (res.error) { $('recnote').textContent = '沒有成功：' + res.error.message; return; }
+          book.session = res.data.id;
+          book.round = res.data.round_no;
+          setStatus('reading');
+          $('recnote').textContent = '開始新的一輪，舊紀錄都還在。';
+        });
+    });
+
+    async function all(table) {
+      var rows = [];
+      for (var i = 0; ; i += 1000) {
+        var res = await db.from(table).select('*').order('id').range(i, i + 999);
+        if (res.error) throw res.error;
+        rows = rows.concat(res.data);
+        if (res.data.length < 1000) return rows;
+      }
+    }
+    $('export').addEventListener('click', async function () {
+      $('export').disabled = true;
+      $('exportnote').textContent = '整理中…';
+      try {
+        var out = {};
+        for (var t of ['books', 'reading_sessions', 'reading_records', 'thoughts']) out[t] = await all(t);
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type:'application/json' }));
+        a.download = '閱讀紀錄備份-' + new Date().toLocaleDateString('sv-SE') + '.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        $('exportnote').textContent = '備份檔已產生，請存到安全的地方。';
+      } catch (e) {
+        $('exportnote').textContent = '備份失敗：' + e.message;
+      }
+      $('export').disabled = false;
     });
 
     db.auth.onAuthStateChange(function (event, session) {
       user = session ? session.user : null;
       btn.disabled = false;
       if (!user) current = null;
-      $('shelf').hidden = !user || !!current;
-      $('bookview').hidden = !current;
+
       document.body.classList.toggle('in', !!user);
-      if (user) setTimeout(load, 0);
-      else { $('books').textContent = ''; $('records').textContent = ''; }
+      if (user) setTimeout(function () { show(current ? 'book' : tab); }, 0);
+      else { show(null); $('day').textContent = ''; $('books').textContent = ''; $('records').textContent = ''; }
       btn.textContent = user ? '登出' : '用 Google 帳號登入';
       msg.textContent = user ? '歡迎回來！目前登入：' + user.email
         : failed ? '登入沒有成功：' + decodeURIComponent(failed[1].replace(/\+/g, ' '))
