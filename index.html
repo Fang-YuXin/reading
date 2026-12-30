@@ -73,6 +73,13 @@
   .empty { position:absolute; left:14%; right:14%; top:16%; color:#FFF4E4; font-weight:700; }
   #dots { min-height:1.6em; letter-spacing:6px; color:#FFF4E4; }
   #openadd { margin-top:8px; }
+  .fly { position:fixed; z-index:30; perspective:900px; pointer-events:none; }
+  .fly div { position:absolute; inset:0; border:3px solid #4A2418; border-radius:6px 12px 12px 6px; }
+  .fly .page { background:#FFF9EA; background-image:repeating-linear-gradient(transparent 0 21px,#E5D3B3 21px 23px); }
+  .fly .cover { transform-origin:left center; backface-visibility:hidden; display:flex; align-items:center; justify-content:center; padding:14px; font-weight:700; font-size:1.2rem; overflow:hidden; box-shadow:8px 10px 20px rgba(60,30,10,.35); }
+  .spine.gone { visibility:hidden; }
+  button.remove { margin-top:32px; padding:11px; background:none; box-shadow:none; font-size:.95rem; font-weight:400; text-decoration:underline; }
+  #undo { margin:0 0 12px; padding:11px; background:var(--sun); box-shadow:none; font-size:1rem; }
   #msg { min-height:3.6em; margin-top:18px; }
 </style>
 </head>
@@ -111,6 +118,7 @@
       <button type="submit" id="save">放進書櫃</button>
     </form>
     <p id="note" aria-live="polite"></p>
+    <button type="button" id="undo" hidden>復原剛剛移除的書</button>
     <button type="button" id="export">下載全部紀錄（備份）</button>
     <p id="exportnote" aria-live="polite"></p>
   </section>
@@ -146,6 +154,7 @@
     </div>
     <p id="ainote" aria-live="polite"></p>
     <ul id="summaries"></ul>
+    <button type="button" class="remove" id="remove">把這本書移出書櫃</button>
   </section>
 
   <button type="button" id="btn" disabled>準備中…</button>
@@ -176,7 +185,7 @@
     function latest(b) { return b.reading_sessions.sort(function (x, y) { return y.round_no - x.round_no; })[0]; }
     function catOf(b) { var v = latest(b) ? latest(b).status : 'reading'; return v === 'dropped' ? 'paused' : v; }
     function load() {
-      db.from('books').select('id, title, author, reading_sessions(id, status, round_no)').order('created_at').order('id')
+      db.from('books').select('id, title, author, reading_sessions(id, status, round_no)').is('deleted_at', null).order('created_at').order('id')
         .then(function (res) {
           if (res.error) { $('note').textContent = '讀取失敗：' + res.error.message; return; }
           books = res.data;
@@ -187,7 +196,7 @@
       var box = $('books');
       box.textContent = '';
       document.querySelectorAll('[data-cat]').forEach(function (t) { t.setAttribute('aria-pressed', t.dataset.cat === cat); });
-      var list = books.map(function (b, i) { return { b:b, c:colors[i % colors.length], h:[92, 100, 85, 96, 89][i % 5] }; })
+      var list = books.map(function (b) { var n = String(b.id).split('').reduce(function (t, ch) { return t + ch.charCodeAt(0); }, 0); return { b:b, c:colors[n % colors.length], h:[92, 100, 85, 96, 89][n % 5] }; })
         .filter(function (x) { return catOf(x.b) === cat; });
       var pages = Math.max(1, Math.ceil(list.length / 28)), target = null;
       for (var p = 0; p < pages; p++) {
@@ -225,12 +234,75 @@
       el.style.color = x.c[1];
       if (x.b.title.length > 6) el.style.fontSize = '.66rem';
       el.style.height = x.h + '%';
-      el.addEventListener('click', function () {
-        el.classList.add('pull');
-        setTimeout(function () { if (user && !$('shelf').hidden) openBook(x.b, latest(x.b)); }, 250);
-      });
+      el.addEventListener('click', function () { pullOut(el, x); });
       return el;
     }
+    var flying = false;
+    function pullOut(el, x) {
+      if (flying) return;
+      function open() { if (user && !$('shelf').hidden) openBook(x.b, latest(x.b)); }
+      if (!el.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return open();
+      flying = true;
+      var from = el.getBoundingClientRect();
+      var w = Math.min(220, innerWidth * .6), h = w * 1.4;
+      var fly = item(document.body, '', 'div', document.body);
+      fly.className = 'fly';
+      var page = item(fly, '', 'div', fly);
+      page.className = 'page';
+      var cover = item(fly, x.b.title, 'div', fly);
+      cover.className = 'cover';
+      cover.style.background = x.c[0];
+      cover.style.color = x.c[1];
+      function box(left, top, width, height) { return { left:left + 'px', top:top + 'px', width:width + 'px', height:height + 'px' }; }
+      var start = box(from.left, from.top, from.width, from.height);
+      var up = box(from.left, from.top - 36, from.width, from.height);
+      var middle = box((innerWidth - w) / 2, (innerHeight - h) / 2, w, h);
+      el.classList.add('gone');
+      fly.animate([start, Object.assign({ offset:.3 }, up), middle], { duration:750, easing:'ease-in-out', fill:'forwards' })
+        .onfinish = function () {
+          cover.animate([{ transform:'rotateY(0deg)' }, { transform:'rotateY(-150deg)' }], { duration:550, delay:200, easing:'ease-in', fill:'forwards' })
+            .onfinish = function () {
+              fly.remove();
+              el.classList.remove('gone');
+              flying = false;
+              open();
+            };
+        };
+    }
+
+    var armed = null, removed = null;
+    function disarm() { clearTimeout(armed); armed = null; $('remove').textContent = '把這本書移出書櫃'; }
+    $('remove').addEventListener('click', function () {
+      if (!armed) {
+        $('remove').textContent = '確定要移除嗎？再按一次';
+        armed = setTimeout(disarm, 4000);
+        return;
+      }
+      disarm();
+      var book = current;
+      $('remove').disabled = true;
+      db.from('books').update({ deleted_at:new Date().toISOString() }).eq('id', book.id).then(function (res) {
+        $('remove').disabled = false;
+        if (current !== book) return;
+        if (res.error) { $('recnote').textContent = '沒有移除成功：' + res.error.message; return; }
+        removed = book.id;
+        current = null;
+        tab = 'shelf';
+        $('note').textContent = '已移出書櫃，紀錄仍有保留。';
+        $('undo').hidden = false;
+        show(tab);
+        scrollTo(0, document.body.scrollHeight);
+      });
+    });
+    $('undo').addEventListener('click', function () {
+      db.from('books').update({ deleted_at:null }).eq('id', removed).then(function (res) {
+        if (res.error) { $('note').textContent = '復原失敗：' + res.error.message; return; }
+        $('undo').hidden = true;
+        $('note').textContent = '書回到書櫃了！';
+        load();
+      });
+    });
+
     document.querySelectorAll('[data-cat]').forEach(function (t) {
       t.addEventListener('click', function () { cat = t.dataset.cat; draw(); });
     });
@@ -283,6 +355,7 @@
       $('booktitle').textContent = book.title;
       $('recnote').textContent = '';
       $('records').textContent = '';
+      disarm();
       resetAI();
       show('book');
       scrollTo(0, 0);
@@ -449,8 +522,8 @@
       $('grid').textContent = '';
       $('day').textContent = '';
       Promise.all([
-        db.from('reading_records').select('record_date, body, reading_sessions(books(id, title, reading_sessions(id, status, round_no)))').gte('record_date', from).lte('record_date', to),
-        db.from('thoughts').select('thought_date, body, reading_records(record_date, body, excerpt), books(id, title, reading_sessions(id, status, round_no))').gte('thought_date', from).lte('thought_date', to)
+        db.from('reading_records').select('record_date, body, reading_sessions(books(id, title, deleted_at, reading_sessions(id, status, round_no)))').gte('record_date', from).lte('record_date', to),
+        db.from('thoughts').select('thought_date, body, reading_records(record_date, body, excerpt), books(id, title, deleted_at, reading_sessions(id, status, round_no))').gte('thought_date', from).lte('thought_date', to)
       ]).then(function (res) {
         if (month.toLocaleDateString('sv-SE') !== from) return;
         $('grid').textContent = '';
@@ -458,7 +531,7 @@
         var error = res[0].error || res[1].error;
         if (error) { item($('day'), '讀取失敗：' + error.message, 'li'); return; }
         var days = {};
-        function add(date, entry) { (days[date] = days[date] || []).push(entry); }
+        function add(date, entry) { if (entry.book.deleted_at) return; (days[date] = days[date] || []).push(entry); }
         res[0].data.forEach(function (r) { add(r.record_date, { book:r.reading_sessions.books, body:r.body, record:true }); });
         res[1].data.forEach(function (t) { add(t.thought_date, { book:t.books, body:t.body, from:t.reading_records }); });
         '日一二三四五六'.split('').forEach(function (w) { item($('grid'), w, 'span'); });
