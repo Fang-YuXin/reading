@@ -73,13 +73,17 @@
   .empty { position:absolute; left:14%; right:14%; top:16%; color:#FFF4E4; font-weight:700; }
   #dots { min-height:1.6em; letter-spacing:6px; color:#FFF4E4; }
   #openadd { margin-top:8px; }
-  .fly { position:fixed; z-index:30; perspective:900px; pointer-events:none; }
-  .fly div { position:absolute; inset:0; border:3px solid #4A2418; border-radius:6px 12px 12px 6px; }
-  .fly .page { background:#FFF9EA; background-image:repeating-linear-gradient(transparent 0 21px,#E5D3B3 21px 23px); }
-  .fly .cover { transform-origin:left center; backface-visibility:hidden; display:flex; align-items:center; justify-content:center; padding:14px; font-weight:700; font-size:1.2rem; overflow:hidden; box-shadow:8px 10px 20px rgba(60,30,10,.35); }
+  .fly { position:fixed; z-index:30; left:50%; top:50%; perspective:900px; }
+  .fly div { position:absolute; inset:0; border:2px solid #4A2418; border-radius:5px 12px 12px 5px; display:flex; align-items:center; justify-content:center; padding:14px; font-weight:700; font-size:1.25rem; line-height:1.6; overflow:hidden; overflow-wrap:anywhere; }
+  .fly .page { background:#FFF4E4; color:var(--cocoa); }
+  .fly .cover { transform-origin:left center; box-shadow:6px 8px 18px rgba(60,30,10,.35); }
   .spine.gone { visibility:hidden; }
   button.remove { margin-top:32px; padding:11px; background:none; box-shadow:none; font-size:.95rem; font-weight:400; text-decoration:underline; }
   #undo { margin:0 0 12px; padding:11px; background:var(--sun); box-shadow:none; font-size:1rem; }
+  .bubble { max-width:85%; margin:10px 0 0; padding:10px 14px; border-radius:18px; background:#fff; text-align:left; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .bubble.me { margin-left:auto; background:#FFE0B8; }
+  summary { margin-top:10px; cursor:pointer; text-decoration:underline; }
+  #chat .row button { font-size:1rem; }
   #msg { min-height:3.6em; margin-top:18px; }
 </style>
 </head>
@@ -131,7 +135,15 @@
       <option value="paused">暫停閱讀</option><option value="dropped">不再閱讀</option>
     </select>
     <button type="button" class="back" id="again" hidden>再讀一次（新的一輪）</button>
-    <form id="rec">
+    <div id="chat">
+      <div id="bubbles" aria-live="polite"></div>
+      <p id="parentnote"></p>
+      <textarea id="say" rows="3" placeholder="我今天看了…，覺得…" aria-label="想說的話"></textarea>
+      <div class="row"><button type="button" id="send">送出聊聊</button><button type="button" id="keep">只記下來</button></div>
+      <p id="chatnote" aria-live="polite"></p>
+      <ul id="chats"></ul>
+    </div>
+    <form id="rec" hidden>
       <input type="date" id="date" aria-label="閱讀日期" required>
       <textarea id="body" rows="5" placeholder="今天讀到、想到什麼？" aria-label="心得" required></textarea>
       <textarea id="excerpt" rows="3" placeholder="書中段落（可不填）" aria-label="書中段落"></textarea>
@@ -244,30 +256,45 @@
       if (!el.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return open();
       flying = true;
       var from = el.getBoundingClientRect();
-      var w = Math.min(220, innerWidth * .6), h = w * 1.4;
+      var w = Math.min(210, innerWidth * .56), h = w * 1.4;
       var fly = item(document.body, '', 'div', document.body);
       fly.className = 'fly';
-      var page = item(fly, '', 'div', fly);
+      fly.style.cssText = 'width:' + w + 'px;height:' + h + 'px;margin:' + (-h / 2) + 'px 0 0 ' + (-w / 2) + 'px';
+      var page = item(fly, '🐾', 'div', fly);
       page.className = 'page';
       var cover = item(fly, x.b.title, 'div', fly);
       cover.className = 'cover';
       cover.style.background = x.c[0];
       cover.style.color = x.c[1];
-      function box(left, top, width, height) { return { left:left + 'px', top:top + 'px', width:width + 'px', height:height + 'px' }; }
-      var start = box(from.left, from.top, from.width, from.height);
-      var up = box(from.left, from.top - 36, from.width, from.height);
-      var middle = box((innerWidth - w) / 2, (innerHeight - h) / 2, w, h);
+      var dx = from.left + from.width / 2 - innerWidth / 2;
+      var dy = from.top + from.height / 2 - innerHeight / 2;
+      var small = from.height / h;
+      var big = Math.max(innerWidth / w, innerHeight / h) * 1.25;
       el.classList.add('gone');
-      fly.animate([start, Object.assign({ offset:.3 }, up), middle], { duration:750, easing:'ease-in-out', fill:'forwards' })
-        .onfinish = function () {
-          cover.animate([{ transform:'rotateY(0deg)' }, { transform:'rotateY(-150deg)' }], { duration:550, delay:200, easing:'ease-in', fill:'forwards' })
-            .onfinish = function () {
-              fly.remove();
-              el.classList.remove('gone');
-              flying = false;
-              open();
-            };
-        };
+      function play(node, frames, ms, easing) {
+        return node.animate(frames, { duration:ms, easing:easing, fill:'forwards' }).finished;
+      }
+      function done() { fly.remove(); el.classList.remove('gone'); flying = false; }
+      play(fly, [
+        { transform:'translate(' + dx + 'px,' + dy + 'px) scale(' + small + ') rotateY(80deg)' },
+        { transform:'translate(0,0) scale(1) rotateY(0deg)' }
+      ], 300, 'ease-out')
+        .then(function () {
+          return play(cover, [
+            { transform:'rotateY(0deg)', opacity:1 },
+            { transform:'rotateY(-75deg)', opacity:1, offset:.7 },
+            { transform:'rotateY(-105deg)', opacity:0 }
+          ], 240, 'ease-in');
+        })
+        .then(function () {
+          return play(fly, [{ transform:'scale(1)' }, { transform:'scale(' + big + ')' }], 280, 'ease-in');
+        })
+        .then(function () {
+          open();
+          page.textContent = '';
+          return play(fly, [{ opacity:1 }, { opacity:0 }], 160, 'linear');
+        })
+        .then(done, done);
     }
 
     var armed = null, removed = null;
@@ -357,6 +384,8 @@
       $('records').textContent = '';
       disarm();
       resetAI();
+      newChat();
+      loadChats();
       show('book');
       scrollTo(0, 0);
       loadRecords();
@@ -523,17 +552,19 @@
       $('day').textContent = '';
       Promise.all([
         db.from('reading_records').select('record_date, body, reading_sessions(books(id, title, deleted_at, reading_sessions(id, status, round_no)))').gte('record_date', from).lte('record_date', to),
+        db.from('chats').select('chat_date, messages, card, books(id, title, deleted_at, reading_sessions(id, status, round_no))').gte('chat_date', from).lte('chat_date', to),
         db.from('thoughts').select('thought_date, body, reading_records(record_date, body, excerpt), books(id, title, deleted_at, reading_sessions(id, status, round_no))').gte('thought_date', from).lte('thought_date', to)
       ]).then(function (res) {
         if (month.toLocaleDateString('sv-SE') !== from) return;
         $('grid').textContent = '';
         $('day').textContent = '';
-        var error = res[0].error || res[1].error;
+        var error = res[0].error || res[1].error || res[2].error;
         if (error) { item($('day'), '讀取失敗：' + error.message, 'li'); return; }
         var days = {};
         function add(date, entry) { if (entry.book.deleted_at) return; (days[date] = days[date] || []).push(entry); }
         res[0].data.forEach(function (r) { add(r.record_date, { book:r.reading_sessions.books, body:r.body, record:true }); });
-        res[1].data.forEach(function (t) { add(t.thought_date, { book:t.books, body:t.body, from:t.reading_records }); });
+        res[1].data.forEach(function (c) { add(c.chat_date, { book:c.books, body:c.card || mineText(c.messages), record:true, messages:c.messages }); });
+        res[2].data.forEach(function (t) { add(t.thought_date, { book:t.books, body:t.body, from:t.reading_records }); });
         '日一二三四五六'.split('').forEach(function (w) { item($('grid'), w, 'span'); });
         for (var i = 0; i < month.getDay(); i++) item($('grid'), '', 'span');
         var last = new Date(y, m + 1, 0).getDate();
@@ -566,6 +597,7 @@
             item(li, '↓ 後來想到', 'strong', li).style.cssText = 'display:block;margin-top:10px';
           }
           item(li, e.body, 'div', li).className = 'text';
+          if (e.messages) talk(li, e.messages);
         });
       });
     }
@@ -621,7 +653,7 @@
       $('exportnote').textContent = '整理中…';
       try {
         var out = {};
-        for (var t of ['books', 'reading_sessions', 'reading_records', 'thoughts', 'ai_summaries']) out[t] = await all(t);
+        for (var t of ['books', 'reading_sessions', 'reading_records', 'thoughts', 'chats', 'ai_summaries']) out[t] = await all(t);
         var a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type:'application/json' }));
         a.download = '閱讀紀錄備份-' + new Date().toLocaleDateString('sv-SE') + '.json';
@@ -687,6 +719,122 @@
       if (!$('answers').value.trim()) return;
       runAI('summary', $('questions').textContent + '\n' + $('answers').value.trim());
     });
+
+    var chat;
+    function mineText(list) { return list.filter(function (m) { return m.who === 'me'; }).map(function (m) { return m.text; }).join('\n'); }
+    function bubble(parent, m) { item(parent, m.text, 'div', parent).className = 'bubble ' + m.who; }
+    function talk(li, messages) {
+      var d = item(li, '', 'details', li);
+      item(d, '看完整對話', 'summary', d);
+      messages.forEach(function (m) { bubble(d, m); });
+    }
+    function newChat(old) {
+      var resume = old && !old.done;
+      chat = { id:resume ? old.id : null, parent:old && !resume ? old.id : null, messages:resume ? old.messages.slice() : [], busy:false };
+      $('bubbles').textContent = '';
+      chat.messages.forEach(function (m) { bubble($('bubbles'), m); });
+      $('parentnote').textContent = old ? '接著 ' + old.chat_date + ' 那次聊' : '';
+      $('chatnote').textContent = '';
+      var key = 'say-' + current.id;
+      try { $('say').value = localStorage.getItem(key) || ''; } catch (e) { $('say').value = ''; }
+      busy(chat, false);
+    }
+    function busy(c, v) { c.busy = v; if (c === chat) $('send').disabled = $('keep').disabled = v; }
+    $('say').addEventListener('input', function () { try { localStorage.setItem('say-' + current.id, $('say').value); } catch (e) {} });
+
+    async function save(c, extra) {
+      var row = Object.assign({ messages:c.messages }, extra);
+      var res = c.id
+        ? await db.from('chats').update(row).eq('id', c.id).select('id').single()
+        : await db.from('chats').insert(Object.assign({ book_id:c.book, parent_id:c.parent, chat_date:new Date().toLocaleDateString('sv-SE') }, row)).select('id').single();
+      if (res.error) throw res.error;
+      c.id = res.data.id;
+    }
+    async function ai(mode, messages) {
+      var res = await db.functions.invoke('summarize', { body:{ mode:mode, messages:messages } });
+      if (res.error) {
+        var why = res.error.message;
+        try { why = (await res.error.context.json()).error || why; } catch (e) {}
+        throw new Error(why);
+      }
+      return res.data.content;
+    }
+    async function speak(askAI) {
+      var c = chat, text = $('say').value.trim();
+      if (c.busy || (!text && (askAI || !c.messages.length))) return;
+      c.book = current.id;
+      busy(c, true);
+      var note = function (t) { if (c === chat) $('chatnote').textContent = t; };
+      try {
+        if (text) {
+          var m = { who:'me', text:text, at:new Date().toISOString() };
+          c.messages.push(m);
+          try { await save(c); } catch (e) { c.messages.pop(); throw e; }
+          try { localStorage.removeItem('say-' + c.book); } catch (e) {}
+          if (c === chat) { bubble($('bubbles'), m); $('say').value = ''; }
+        }
+        var asked = c.messages.filter(function (x) { return x.who === 'ai'; }).length;
+        if (askAI && asked < 2) {
+          note('想一下…');
+          var q = { who:'ai', text:await ai('question', c.messages), at:new Date().toISOString() };
+          c.messages.push(q);
+          await save(c);
+          if (c === chat) bubble($('bubbles'), q);
+          note('');
+        } else {
+          var card = mineText(c.messages), failed = '';
+          if (askAI) { note('整理重點中…'); try { card = await ai('card', c.messages); } catch (e) { failed = '（AI 沒回應，先用你的原話當小卡）'; } }
+          await save(c, { card:card, done:true });
+          if (c === chat) { newChat(); $('chatnote').textContent = '記下來了！' + failed; loadChats(); }
+        }
+      } catch (e) {
+        note('沒有成功：' + e.message);
+      }
+      busy(c, false);
+    }
+    $('send').addEventListener('click', function () { speak(true); });
+    $('keep').addEventListener('click', function () { speak(false); });
+
+    function loadChats() {
+      var id = current.id;
+      $('chats').textContent = '';
+      db.from('chats').select('id, chat_date, messages, card, done, parent_id').eq('book_id', id).order('created_at', { ascending:false })
+        .then(function (res) {
+          if (!current || current.id !== id) return;
+          if (res.error) { $('chatnote').textContent = '讀取聊天失敗：' + res.error.message; return; }
+          $('chats').textContent = '';
+          res.data.forEach(function (x) {
+            var li = item($('chats'), '', 'li');
+            var from = res.data.find(function (o) { return o.id === x.parent_id; });
+            item(li, x.chat_date + (from ? '｜接著 ' + from.chat_date : '') + (x.done ? '' : '｜還沒聊完'), 'strong', li);
+            item(li, x.card || mineText(x.messages), 'div', li).className = 'text';
+            talk(li, x.messages);
+            var more = item(li, x.done ? '接著這次聊' : '繼續聊', 'button', li);
+            more.type = 'button';
+            more.className = 'add';
+            more.addEventListener('click', function () { newChat(x); $('say').focus(); });
+            if (!x.done) return;
+            var edit = item(li, '修改小卡', 'button', li);
+            edit.type = 'button';
+            edit.className = 'add';
+            edit.addEventListener('click', function () {
+              edit.disabled = true;
+              var area = item(li, '', 'textarea', li);
+              area.rows = 4;
+              area.value = x.card || '';
+              var ok = item(li, '存小卡', 'button', li);
+              ok.type = 'button';
+              ok.className = 'add';
+              ok.addEventListener('click', function () {
+                db.from('chats').update({ card:area.value.trim() }).eq('id', x.id).then(function (r) {
+                  if (r.error) $('chatnote').textContent = '小卡沒有存成功：' + r.error.message;
+                  else loadChats();
+                });
+              });
+            });
+          });
+        });
+    }
 
     db.auth.onAuthStateChange(function (event, session) {
       user = session ? session.user : null;
