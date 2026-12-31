@@ -761,7 +761,8 @@
     }
     async function speak(askAI) {
       var c = chat, text = $('say').value.trim();
-      if (c.busy || (!text && (askAI || !c.messages.length))) return;
+      var waiting = c.messages.length && c.messages[c.messages.length - 1].who === 'me';
+      if (c.busy || (!text && (askAI ? !waiting : !c.messages.length))) return;
       c.book = current.id;
       busy(c, true);
       var note = function (t) { if (c === chat) $('chatnote').textContent = t; };
