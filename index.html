@@ -84,6 +84,9 @@
   .bubble.me { margin-left:auto; background:#FFE0B8; }
   summary { margin-top:10px; cursor:pointer; text-decoration:underline; }
   #chat .row button { font-size:1rem; }
+  .waiting::after { content:''; display:inline-block; width:1.6em; text-align:left; animation:dots 1.2s steps(1) infinite; }
+  @keyframes dots { 0% { content:'.'; } 33% { content:'..'; } 66% { content:'...'; } }
+  .bubble.ai.waiting { width:fit-content; }
   #msg { min-height:3.6em; margin-top:18px; }
 </style>
 </head>
@@ -136,10 +139,15 @@
     </select>
     <button type="button" class="back" id="again" hidden>再讀一次（新的一輪）</button>
     <div id="chat">
+      <button type="button" class="ai" id="fresh">＋ 新開小卡</button>
+      <p><strong id="where"></strong></p>
+      <button type="button" class="back" id="goback" hidden>← 返回原本的小卡</button>
       <div id="bubbles" aria-live="polite"></div>
-      <p id="parentnote"></p>
       <textarea id="say" rows="3" placeholder="我今天看了…，覺得…" aria-label="想說的話"></textarea>
       <div class="row"><button type="button" id="send">送出聊聊</button><button type="button" id="keep">只記下來</button></div>
+      <p id="limit" aria-live="polite"></p>
+      <button type="button" class="ai" id="child" hidden>另開小卡（接著這張聊）</button>
+      <button type="button" class="ai" id="make">整理小卡</button>
       <p id="chatnote" aria-live="polite"></p>
       <ul id="chats"></ul>
     </div>
@@ -693,9 +701,11 @@
       var book = current;
       var buttons = document.querySelectorAll('button.ai');
       buttons.forEach(function (b) { b.disabled = true; });
-      $('ainote').textContent = 'AI 思考中，請稍等…';
+      $('ainote').textContent = '🐶 AI 整理中';
+      $('ainote').classList.add('waiting');
       var res = await db.functions.invoke('summarize', { body:{ book_id:book.id, mode:mode, qa:qa, from:$('aifrom').value, to:$('aito').value } });
       buttons.forEach(function (b) { b.disabled = false; });
+      $('ainote').classList.remove('waiting');
       if (current !== book) return;
       if (res.error) {
         var why = res.error.message;
@@ -722,36 +732,60 @@
 
     var chat;
     function mineText(list) { return list.filter(function (m) { return m.who === 'me'; }).map(function (m) { return m.text; }).join('\n'); }
-    function bubble(parent, m) { item(parent, m.text, 'div', parent).className = 'bubble ' + m.who; }
+    function bubble(parent, m) { if (m.who !== 'edited') item(parent, m.text, 'div', parent).className = 'bubble ' + m.who; }
     function talk(li, messages) {
       var d = item(li, '', 'details', li);
       item(d, '看完整對話', 'summary', d);
       messages.forEach(function (m) { bubble(d, m); });
     }
-    function newChat(old) {
-      var resume = old && !old.done;
-      chat = { id:resume ? old.id : null, parent:old && !resume ? old.id : null, messages:resume ? old.messages.slice() : [], busy:false };
-      $('bubbles').textContent = '';
-      chat.messages.forEach(function (m) { bubble($('bubbles'), m); });
-      $('parentnote').textContent = old ? '接著 ' + old.chat_date + ' 那次聊' : '';
-      $('chatnote').textContent = '';
-      var key = 'say-' + current.id;
-      try { $('say').value = localStorage.getItem(key) || ''; } catch (e) { $('say').value = ''; }
-      busy(chat, false);
+    var MAX = 20;
+    function count(list) { return list.filter(function (m) { return m.who === 'ai'; }).length; }
+    function day(d) { return d.slice(5).replace('-', '/'); }
+    function sayKey(c) { return 'say-' + c.book + '-' + (c.id || (c.parent ? 'child-' + c.parent.id : 'new')); }
+    function newChat(card, parent) {
+      var c = { book:current.id, id:card ? card.id : null, date:card ? card.chat_date : null, card:card ? card.card : null,
+        parent:parent || null, parentId:card ? card.parent_id : (parent ? parent.id : null),
+        messages:card ? card.messages.slice() : [], prev:null, busy:false };
+      if (!card && chat && chat.book === c.book) c.prev = chat.id ? chat : chat.prev;
+      show_(c);
     }
-    function busy(c, v) { c.busy = v; if (c === chat) $('send').disabled = $('keep').disabled = v; }
-    $('say').addEventListener('input', function () { try { localStorage.setItem('say-' + current.id, $('say').value); } catch (e) {} });
+    function show_(c) {
+      chat = c;
+      $('bubbles').textContent = '';
+      c.messages.forEach(function (m) { bubble($('bubbles'), m); });
+      $('chatnote').textContent = '';
+      try { $('say').value = localStorage.getItem(sayKey(c)) || ''; } catch (e) { $('say').value = ''; }
+      status(c);
+    }
+    function status(c) {
+      if (c !== chat) return;
+      var n = count(c.messages), full = n >= MAX;
+      $('where').textContent = (c.id ? '目前在：' + day(c.date) + ' 的小卡' : '新小卡' + (c.parent ? '（接著 ' + day(c.parent.chat_date) + ' 那張）' : ''))
+        + '｜AI 已回答 ' + n + '／' + MAX;
+      $('goback').hidden = !!c.id || !c.prev;
+      $('limit').textContent = full ? '這張小卡已聊滿 20 次，對話結束。想繼續的話，請另開一張小卡。'
+        : n >= MAX - 4 ? '快聊滿了，AI 還可以回答 ' + (MAX - n) + ' 次。' : '每張小卡，AI 最多回答 20 次，滿 20 次就會結束。';
+      $('child').hidden = !full;
+      $('send').disabled = $('keep').disabled = c.busy || full;
+      $('make').disabled = c.busy || !c.messages.length;
+    }
+    function busy(c, v) { c.busy = v; status(c); }
+    $('say').addEventListener('input', function () { try { localStorage.setItem(sayKey(chat), $('say').value); } catch (e) {} });
+    $('fresh').addEventListener('click', function () { newChat(); $('say').focus(); });
+    $('goback').addEventListener('click', function () { if (chat.prev) show_(chat.prev); });
+    $('child').addEventListener('click', function () { newChat(null, { id:chat.id, chat_date:chat.date, card:chat.card, messages:chat.messages }); });
 
     async function save(c, extra) {
       var row = Object.assign({ messages:c.messages }, extra);
       var res = c.id
-        ? await db.from('chats').update(row).eq('id', c.id).select('id').single()
-        : await db.from('chats').insert(Object.assign({ book_id:c.book, parent_id:c.parent, chat_date:new Date().toLocaleDateString('sv-SE') }, row)).select('id').single();
+        ? await db.from('chats').update(row).eq('id', c.id).select('id, chat_date').single()
+        : await db.from('chats').insert(Object.assign({ book_id:c.book, parent_id:c.parentId, chat_date:new Date().toLocaleDateString('sv-SE') }, row)).select('id, chat_date').single();
       if (res.error) throw res.error;
       c.id = res.data.id;
+      c.date = res.data.chat_date || new Date().toLocaleDateString('sv-SE');
     }
-    async function ai(mode, messages) {
-      var res = await db.functions.invoke('summarize', { body:{ mode:mode, messages:messages } });
+    async function ai(mode, messages, context) {
+      var res = await db.functions.invoke('summarize', { body:{ mode:mode, messages:messages, context:context } });
       if (res.error) {
         var why = res.error.message;
         try { why = (await res.error.context.json()).error || why; } catch (e) {}
@@ -759,47 +793,75 @@
       }
       return res.data.content;
     }
+    function typing(c, text) {
+      var old = $('bubbles').querySelector('.waiting');
+      if (old) old.remove();
+      if (!text || c !== chat) return;
+      var el = item($('bubbles'), text, 'div');
+      el.className = 'bubble ai waiting';
+      el.scrollIntoView({ block:'nearest', behavior:'smooth' });
+    }
+    function note(c, t) { if (c === chat) $('chatnote').textContent = t; }
+
     async function speak(askAI) {
       var c = chat, text = $('say').value.trim();
       var waiting = c.messages.length && c.messages[c.messages.length - 1].who === 'me';
-      if (c.busy || (!text && (askAI ? !waiting : !c.messages.length))) return;
-      c.book = current.id;
+      if (c.busy || count(c.messages) >= MAX || (!text && !(askAI && waiting))) return;
       busy(c, true);
-      var note = function (t) { if (c === chat) $('chatnote').textContent = t; };
+      note(c, '');
       try {
         if (text) {
+          var key = sayKey(c), created = !c.id;
           var m = { who:'me', text:text, at:new Date().toISOString() };
           c.messages.push(m);
           try { await save(c); } catch (e) { c.messages.pop(); throw e; }
-          try { localStorage.removeItem('say-' + c.book); } catch (e) {}
+          try { localStorage.removeItem(key); } catch (e) {}
           if (c === chat) { bubble($('bubbles'), m); $('say').value = ''; }
+          if (created) loadChats();
         }
-        var asked = c.messages.filter(function (x) { return x.who === 'ai'; }).length;
-        if (askAI && asked < 2) {
-          note('想一下…');
-          var q = { who:'ai', text:await ai('question', c.messages), at:new Date().toISOString() };
+        if (askAI) {
+          typing(c, '🐶 思考中');
+          var p = c.parent;
+          var q = { who:'ai', text:await ai('question', c.messages, p ? p.card || mineText(p.messages) : null), at:new Date().toISOString() };
           c.messages.push(q);
           await save(c);
+          typing(c);
           if (c === chat) bubble($('bubbles'), q);
-          note('');
         } else {
-          var card = mineText(c.messages), failed = '';
-          if (askAI) { note('整理重點中…'); try { card = await ai('card', c.messages); } catch (e) { failed = '（AI 沒回應，先用你的原話當小卡）'; } }
-          await save(c, { card:card, done:true });
-          if (c === chat) { newChat(); $('chatnote').textContent = '記下來了！' + failed; loadChats(); }
+          note(c, '記下來了！');
         }
+        loadChats();
       } catch (e) {
-        note('沒有成功：' + e.message);
+        note(c, '沒有成功：' + e.message);
       }
+      typing(c);
       busy(c, false);
     }
     $('send').addEventListener('click', function () { speak(true); });
     $('keep').addEventListener('click', function () { speak(false); });
+    $('make').addEventListener('click', async function () {
+      var c = chat;
+      if (c.busy || !c.id) return;
+      busy(c, true);
+      note(c, '');
+      typing(c, '🐶 整理重點中');
+      try {
+        var card = await ai('card', c.messages);
+        await save(c, { card:card });
+        c.card = card;
+        note(c, '小卡整理好了，在下面。');
+        loadChats();
+      } catch (e) {
+        note(c, '沒有成功：' + e.message);
+      }
+      typing(c);
+      busy(c, false);
+    });
 
     function loadChats() {
+      if (!current) return;
       var id = current.id;
-      $('chats').textContent = '';
-      db.from('chats').select('id, chat_date, messages, card, done, parent_id').eq('book_id', id).order('created_at', { ascending:false })
+      db.from('chats').select('id, chat_date, messages, card, parent_id').eq('book_id', id).order('created_at', { ascending:false })
         .then(function (res) {
           if (!current || current.id !== id) return;
           if (res.error) { $('chatnote').textContent = '讀取聊天失敗：' + res.error.message; return; }
@@ -807,29 +869,29 @@
           res.data.forEach(function (x) {
             var li = item($('chats'), '', 'li');
             var from = res.data.find(function (o) { return o.id === x.parent_id; });
-            item(li, x.chat_date + (from ? '｜接著 ' + from.chat_date : '') + (x.done ? '' : '｜還沒聊完'), 'strong', li);
+            item(li, day(x.chat_date) + (from ? '｜接著 ' + day(from.chat_date) : '') + '｜' + count(x.messages) + '／' + MAX, 'strong', li);
             item(li, x.card || mineText(x.messages), 'div', li).className = 'text';
             talk(li, x.messages);
-            var more = item(li, x.done ? '接著這次聊' : '繼續聊', 'button', li);
-            more.type = 'button';
-            more.className = 'add';
-            more.addEventListener('click', function () { newChat(x); $('say').focus(); });
-            if (!x.done) return;
-            var edit = item(li, '修改小卡', 'button', li);
-            edit.type = 'button';
-            edit.className = 'add';
-            edit.addEventListener('click', function () {
+            function button(label, run) {
+              var el = item(li, label, 'button', li);
+              el.type = 'button';
+              el.className = 'add';
+              el.addEventListener('click', function () { run(el); });
+            }
+            function jump() { $('where').scrollIntoView({ block:'start', behavior:'smooth' }); }
+            if (count(x.messages) < MAX) button('繼續聊', function () { newChat(x); jump(); });
+            button('另開小卡', function () { newChat(null, x); jump(); });
+            button('修改小卡', function (edit) {
               edit.disabled = true;
               var area = item(li, '', 'textarea', li);
               area.rows = 4;
               area.value = x.card || '';
-              var ok = item(li, '存小卡', 'button', li);
-              ok.type = 'button';
-              ok.className = 'add';
-              ok.addEventListener('click', function () {
-                db.from('chats').update({ card:area.value.trim() }).eq('id', x.id).then(function (r) {
-                  if (r.error) $('chatnote').textContent = '小卡沒有存成功：' + r.error.message;
-                  else loadChats();
+              button('存小卡', function () {
+                var text = area.value.trim();
+                db.from('chats').update({ card:text }).eq('id', x.id).then(function (r) {
+                  if (r.error) { $('chatnote').textContent = '小卡沒有存成功：' + r.error.message; return; }
+                  if (chat.id === x.id) chat.card = text;
+                  loadChats();
                 });
               });
             });
